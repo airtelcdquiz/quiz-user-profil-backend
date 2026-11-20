@@ -37,8 +37,12 @@ const assignQuestionToUser = async (user) => {
 
         const hasSeenAll = seenCount >= totalQuestions;
 
+        // Une question réservée pour un TV Show n'est pas envoyée au quiz quotidien
+        // avant la fin de la session (colonne créée par le service tvshow).
+        const notReservedForTv = literal(`"Question"."tv_reserved_session_id" IS NULL`);
         let exclusionFilter = {
-            is_active: true
+            is_active: true,
+            [Op.and]: [notReservedForTv]
         };
 
         if (!hasSeenAll) {
@@ -58,8 +62,8 @@ const assignQuestionToUser = async (user) => {
 
         // 3️⃣ Sélection globale journalière optimisée
         // Sélection de la question sans FOR UPDATE sur l'outer join
-        const question = await Question.findOne({
-            where: exclusionFilter,
+        const pick = where => Question.findOne({
+            where,
             transaction: t,
             lock: t.LOCK.UPDATE, // lock uniquement sur Question
             order: [
@@ -67,6 +71,10 @@ const assignQuestionToUser = async (user) => {
                 ['id', 'ASC']
             ],
         });
+        let question = await pick(exclusionFilter);
+        // Les seules questions jamais vues sont réservées au TV Show : on repart sur
+        // l'ensemble des questions actives non réservées, comme si tout avait été vu.
+        if (!question && !hasSeenAll) question = await pick({ is_active: true, [Op.and]: [notReservedForTv] });
 
         if (!question) return null;
 
